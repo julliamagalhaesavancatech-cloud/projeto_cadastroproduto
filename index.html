@@ -1,0 +1,750 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EstoqueMaster v2.2 - Linha Guia Inteligente</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/quagga/0.12.1/quagga.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+    
+    <style>
+        .transition-all { transition: all 0.25s ease-in-out; }
+        
+        /* Estilização da área da webcam para o scanner */
+        #interactive.viewport {
+            position: relative;
+            width: 100%;
+            height: 240px;
+            overflow: hidden;
+            border-radius: 0.5rem;
+            background: #0f172a;
+        }
+        #interactive.viewport video {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+        #interactive.viewport canvas.drawingBuffer {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* Linha guia de escaneamento dinâmica */
+        .scanner-laser {
+            position: absolute;
+            left: 5%;
+            width: 90%;
+            height: 3px;
+            top: 50%;
+            transform: translateY(-50%);
+            z-index: 10;
+            border-radius: 9999px;
+            transition: background-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+        }
+
+        /* Estado: Procurando Código de Barras (Vermelho Pulsante) */
+        .laser-searching {
+            background-color: #ef4444; 
+            box-shadow: 0 0 12px #ef4444, 0 0 4px #ef4444;
+            animation: pulse-laser 1.2s infinite ease-in-out;
+        }
+
+        /* Estado: Código Lido com Sucesso (Amarelo Estático) */
+        .laser-detected {
+            background-color: #facc15; 
+            box-shadow: 0 0 20px #facc15, 0 0 8px #facc15;
+            transform: translateY(-50%) scaleY(1.8);
+        }
+
+        @keyframes pulse-laser {
+            0%, 100% { 
+                opacity: 0.5; 
+                transform: translateY(-50%) scaleX(0.98);
+            }
+            50% { 
+                opacity: 1; 
+                transform: translateY(-50%) scaleX(1.02);
+            }
+        }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col font-sans">
+
+    <header class="bg-slate-900 text-white shadow-md">
+        <div class="container mx-auto px-4 py-4 flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div class="flex items-center gap-3">
+                <div class="bg-blue-600 p-2.5 rounded-lg text-white shadow-md flex items-center justify-center">
+                    <i class="fa-solid fa-boxes-stacked text-2xl"></i>
+                </div>
+                <div>
+                    <h1 class="text-2xl font-bold tracking-tight">EstoqueMaster <span class="text-xs bg-blue-500 px-2 py-0.5 rounded-full">v2.2</span></h1>
+                    <p class="text-slate-400 text-xs uppercase tracking-wider font-semibold">Mira com Feedback Dinâmico por Cores</p>
+                </div>
+            </div>
+            <div class="flex gap-2">
+                <button id="btn-global-pdf" class="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2 px-4 rounded-lg text-sm transition-all shadow flex items-center gap-2">
+                    <i class="fa-solid fa-file-pdf"></i> Exportar Relatório Geral (PDF)
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="container mx-auto px-4 py-8 flex-1 space-y-8">
+
+        <section class="grid grid-cols-1 md:grid-cols-3 gap-6">
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex items-center justify-between">
+                <div>
+                    <span class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Total de Itens Diferentes</span>
+                    <span id="stat-total-types" class="text-3xl font-extrabold text-slate-900">0</span>
+                </div>
+                <div class="bg-blue-50 text-blue-600 p-4 rounded-xl">
+                    <i class="fa-solid fa-tags text-2xl"></i>
+                </div>
+            </div>
+
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex items-center justify-between">
+                <div>
+                    <span class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-1">Volume Total de Unidades</span>
+                    <span id="stat-total-qty" class="text-3xl font-extrabold text-emerald-600">0</span>
+                </div>
+                <div class="bg-emerald-50 text-emerald-600 p-4 rounded-xl">
+                    <i class="fa-solid fa-warehouse text-2xl"></i>
+                </div>
+            </div>
+
+            <div class="bg-white p-6 rounded-xl shadow-sm border border-slate-200 flex flex-col justify-center">
+                <span class="block text-xs font-bold text-slate-400 uppercase tracking-wider mb-2">Categorias Dominantes</span>
+                <div id="stat-categories-list" class="space-y-1 text-xs text-slate-600">
+                    <p class="text-slate-400 italic">Nenhum dado cadastrado</p>
+                </div>
+            </div>
+        </section>
+
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8">
+            
+            <div class="lg:col-span-5 space-y-6">
+                
+                <section class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <h3 class="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3 flex items-center gap-2">
+                        <i class="fa-solid fa-camera text-blue-600"></i> Scanner de Consulta Rápida
+                    </h3>
+                    <p class="text-xs text-slate-500 mb-4">Aponte o código de barras do produto para a câmera para consultá-lo.</p>
+                    
+                    <div id="scanner-container" class="hidden mb-4 relative">
+                        <div id="laser-guide" class="scanner-laser laser-searching"></div>
+                        <div id="interactive" class="viewport"></div>
+                    </div>
+
+                    <div class="flex gap-2">
+                        <button id="btn-toggle-scan" class="flex-1 bg-slate-800 hover:bg-slate-700 text-white font-semibold py-2 px-4 rounded-lg text-sm transition-all flex items-center justify-center gap-2">
+                            <i class="fa-solid fa-barcode"></i> <span id="scan-btn-text">Iniciar Scanner</span>
+                        </button>
+                    </div>
+                </section>
+
+                <section class="bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                    <h2 id="form-title" class="text-lg font-bold text-slate-950 mb-4 pb-2 border-b border-slate-100 flex items-center gap-2">
+                        <i class="fa-solid fa-plus-circle text-blue-600"></i> Novo Cadastro
+                    </h2>
+                    
+                    <form id="product-form" class="space-y-4">
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Código de Barras (Chave Primária / ID) <span class="text-red-500">*</span></label>
+                            <div class="flex gap-2">
+                                <input type="text" id="prod-barcode" required placeholder="Digite ou gere o código de barras" 
+                                    class="flex-1 rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 px-3 py-2 text-sm font-mono outline-none transition-all">
+                                <button type="button" id="btn-gen-barcode" title="Gerar Código de Barras" class="bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg px-3 flex items-center justify-center transition-all">
+                                    <i class="fa-solid fa-arrows-rotate"></i>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Nome do Produto <span class="text-red-500">*</span></label>
+                            <input type="text" id="prod-name" required placeholder="Ex: Monitor Gamer UltraWide" 
+                                class="w-full rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 px-3 py-2 text-sm outline-none transition-all">
+                        </div>
+
+                        <div>
+                            <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Fabricante <span class="text-red-500">*</span></label>
+                            <input type="text" id="prod-brand" required placeholder="Ex: LG Electronics" 
+                                class="w-full rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 px-3 py-2 text-sm outline-none transition-all">
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Categoria <span class="text-red-500">*</span></label>
+                                <select id="prod-category" required class="w-full rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 px-3 py-2 text-sm outline-none bg-white transition-all">
+                                    <option value="" disabled selected>Selecione...</option>
+                                    <option value="Eletrônicos">Eletrônicos</option>
+                                    <option value="Alimentos">Alimentos</option>
+                                    <option value="Vestuário">Vestuário</option>
+                                    <option value="Limpeza">Limpeza</option>
+                                    <option value="Outros">Outros</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label class="block text-xs font-bold uppercase tracking-wider text-slate-500 mb-1">Quantidade <span class="text-red-500">*</span></label>
+                                <input type="number" id="prod-qty" required min="0" placeholder="Ex: 50" class="w-full rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 px-3 py-2 text-sm outline-none transition-all">
+                            </div>
+                        </div>
+
+                        <div class="flex gap-3 pt-2">
+                            <button type="submit" id="btn-save" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2.5 px-4 rounded-lg transition-all shadow flex items-center justify-center gap-2">
+                                <i class="fa-solid fa-floppy-disk"></i> Salvar Produto
+                            </button>
+                            <button type="button" id="btn-cancel" class="hidden flex-1 bg-slate-500 hover:bg-slate-600 text-white font-semibold py-2.5 px-4 rounded-lg transition-all shadow">
+                                Cancelar
+                            </button>
+                        </div>
+                    </form>
+                </section>
+            </div>
+
+            <section class="lg:col-span-7 bg-white p-6 rounded-xl shadow-sm border border-slate-200">
+                <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-6">
+                    <h2 class="text-lg font-bold text-slate-950 flex items-center gap-2">
+                        <i class="fa-solid fa-list text-slate-500"></i> Inventário Cadastrado
+                    </h2>
+                    <div class="relative w-full sm:w-64">
+                        <input type="text" id="search-input" placeholder="Pesquisar..." class="w-full rounded-lg border border-slate-300 focus:border-blue-500 focus:ring-1 focus:ring-blue-500 pl-9 pr-3 py-1.5 text-sm outline-none transition-all">
+                        <div class="absolute left-3 top-2.5 text-slate-400 text-xs">
+                            <i class="fa-solid fa-magnifying-glass"></i>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="overflow-x-auto rounded-lg border border-slate-100">
+                    <table class="min-w-full divide-y divide-slate-200 text-left text-sm">
+                        <thead class="bg-slate-50">
+                            <tr>
+                                <th class="px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Cód. Barras</th>
+                                <th class="px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Produto / Fabr.</th>
+                                <th class="px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Categoria</th>
+                                <th class="px-4 py-3 text-xs font-bold text-slate-500 uppercase tracking-wider">Qtd.</th>
+                                <th class="px-4 py-3 text-right text-xs font-bold text-slate-500 uppercase tracking-wider">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody id="product-table-body" class="divide-y divide-slate-200 bg-white">
+                            </tbody>
+                    </table>
+                </div>
+
+                <div id="empty-state" class="hidden text-center py-12 text-slate-400">
+                    <i class="fa-solid fa-circle-info text-4xl mb-3 text-slate-300"></i>
+                    <p class="text-base font-medium">Nenhum produto cadastrado.</p>
+                </div>
+            </section>
+        </div>
+    </main>
+
+    <footer class="bg-slate-900 text-slate-400 py-6 text-center text-xs border-t border-slate-800">
+        <p>EstoqueMaster SPA © 2026. Processamento local em sandbox seguro.</p>
+    </footer>
+
+    <div id="details-modal" class="fixed inset-0 bg-slate-900/60 backdrop-blur-sm z-50 flex items-center justify-center p-4 hidden opacity-0 transition-opacity duration-300">
+        <div class="bg-white rounded-xl shadow-xl max-w-md w-full overflow-hidden transform scale-95 transition-transform duration-300">
+            <div id="pdf-individual-area" class="p-8 space-y-5 bg-white">
+                <div class="border-b-2 border-slate-200 pb-4 flex justify-between items-center">
+                    <div>
+                        <h3 class="font-bold text-lg text-slate-900">EstoqueMaster</h3>
+                        <p class="text-[10px] uppercase font-semibold text-slate-400">Ficha Técnica Oficial</p>
+                    </div>
+                    <div class="text-right text-[10px] text-slate-400">
+                        <p>Gerado pelo Sistema</p>
+                        <p>Status: Ativo</p>
+                    </div>
+                </div>
+
+                <div>
+                    <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Código de Barras</span>
+                    <span id="modal-barcode" class="font-mono text-sm font-bold text-blue-600">-</span>
+                </div>
+
+                <div>
+                    <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Nome do Produto</span>
+                    <p id="modal-name" class="text-lg font-bold text-slate-950">-</p>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Fabricante</span>
+                        <p id="modal-brand" class="text-sm font-medium text-slate-700">-</p>
+                    </div>
+                    <div>
+                        <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Categoria</span>
+                        <p id="modal-category" class="text-sm font-semibold text-slate-700">-</p>
+                    </div>
+                </div>
+
+                <div class="grid grid-cols-2 gap-4">
+                    <div>
+                        <span class="block text-[10px] font-bold text-slate-400 uppercase tracking-wider">Estoque Atual</span>
+                        <p id="modal-qty" class="text-base font-bold text-emerald-600">-</p>
+                    </div>
+                </div>
+
+                <div class="border-t border-dashed border-slate-200 pt-4 flex flex-col items-center justify-center">
+                    <i class="fa-solid fa-barcode text-5xl text-slate-800 tracking-widest mb-1"></i>
+                    <span id="modal-barcode-footer" class="font-mono text-[10px] text-slate-500 font-bold">-</span>
+                </div>
+            </div>
+            <div class="bg-slate-50 p-4 border-t border-slate-100 flex justify-between">
+                <button id="btn-export-individual-pdf" class="bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-sm px-4 py-2 rounded-lg transition-all flex items-center gap-2">
+                    <i class="fa-solid fa-file-pdf"></i> PDF da Ficha
+                </button>
+                <button onclick="closeModal()" class="bg-slate-800 hover:bg-slate-700 text-white font-medium text-sm px-4 py-2 rounded-lg transition-all">
+                    Fechar Janela
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <div class="hidden">
+        <div id="pdf-general-template" class="p-10 bg-white text-slate-900 font-sans" style="width: 210mm; min-height: 297mm;">
+            <div class="border-b-4 border-slate-950 pb-4 mb-6 flex justify-between items-end">
+                <div>
+                    <h1 class="text-2xl font-bold tracking-tight">EstoqueMaster</h1>
+                    <p class="text-xs text-slate-500 uppercase tracking-wider">Relatório de Inventário Geral</p>
+                </div>
+                <div class="text-right text-[10px] text-slate-400">
+                    <p>Emissão: <span id="pdf-gen-date">--/--/----</span></p>
+                    <p>Status do Controle: Totalizado</p>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-3 gap-4 mb-6 text-center text-xs">
+                <div class="bg-slate-100 p-3 rounded-lg">
+                    <span class="block text-slate-500 font-bold">PRODUTOS DIFERENTES</span>
+                    <span id="pdf-gen-types" class="text-lg font-bold text-blue-600">0</span>
+                </div>
+                <div class="bg-slate-100 p-3 rounded-lg">
+                    <span class="block text-slate-500 font-bold">TOTAL DE UNIDADES</span>
+                    <span id="pdf-gen-qty" class="text-lg font-bold text-emerald-600">0</span>
+                </div>
+                <div class="bg-slate-100 p-3 rounded-lg">
+                    <span class="block text-slate-500 font-bold">COBERTURA DO ESTOQUE</span>
+                    <span class="text-lg font-bold text-slate-700">100% Ativo</span>
+                </div>
+            </div>
+
+            <table class="w-full text-xs text-left border-collapse border border-slate-200">
+                <thead>
+                    <tr class="bg-slate-900 text-white uppercase text-[10px]">
+                        <th class="p-3 border">Cód. Barras</th>
+                        <th class="p-3 border">Produto</th>
+                        <th class="p-3 border">Fabricante</th>
+                        <th class="p-3 border">Categoria</th>
+                        <th class="p-3 border text-right">Qtd. Física</th>
+                    </tr>
+                </thead>
+                <tbody id="pdf-general-table-body">
+                    </tbody>
+            </table>
+            <div class="mt-8 border-t border-slate-200 pt-4 text-center text-[10px] text-slate-400">
+                <p>EstoqueMaster System. Documento Oficial gerado automaticamente para auditoria física de ativos.</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- SELEÇÃO DE ELEMENTOS DO DOM ---
+        const productForm = document.getElementById('product-form');
+        const prodBarcodeInput = document.getElementById('prod-barcode');
+        const btnGenBarcode = document.getElementById('btn-gen-barcode');
+        const prodNameInput = document.getElementById('prod-name');
+        const prodBrandInput = document.getElementById('prod-brand');
+        const prodCategorySelect = document.getElementById('prod-category');
+        const prodQtyInput = document.getElementById('prod-qty');
+        
+        const btnSave = document.getElementById('btn-save');
+        const btnCancel = document.getElementById('btn-cancel');
+        const formTitle = document.getElementById('form-title');
+        const searchInput = document.getElementById('search-input');
+        const productTableBody = document.getElementById('product-table-body');
+        const emptyState = document.getElementById('empty-state');
+
+        // Métricas
+        const statTotalTypes = document.getElementById('stat-total-types');
+        const statTotalQty = document.getElementById('stat-total-qty');
+        const statCategoriesList = document.getElementById('stat-categories-list');
+
+        // Modal
+        const detailsModal = document.getElementById('details-modal');
+        const modalBarcode = document.getElementById('modal-barcode');
+        const modalBarcodeFooter = document.getElementById('modal-barcode-footer');
+        const modalName = document.getElementById('modal-name');
+        const modalBrand = document.getElementById('modal-brand');
+        const modalCategory = document.getElementById('modal-category');
+        const modalQty = document.getElementById('modal-qty');
+        const btnExportIndividualPdf = document.getElementById('btn-export-individual-pdf');
+
+        // Scanner Webcam
+        const btnToggleScan = document.getElementById('btn-toggle-scan');
+        const scanBtnText = document.getElementById('scan-btn-text');
+        const scannerContainer = document.getElementById('scanner-container');
+        const laserGuide = document.getElementById('laser-guide');
+
+        let productsList = [];
+        let isEditing = false;
+        let isScanning = false;
+        let currentOpenBarcode = null;
+
+        // --- INICIALIZAÇÃO ---
+        window.addEventListener('DOMContentLoaded', () => {
+            const stored = localStorage.getItem('estoquemaster_products_v2');
+            if (stored) {
+                productsList = JSON.parse(stored);
+            }
+            updateUI();
+        });
+
+        function updateUI() {
+            renderTable();
+            renderStats();
+        }
+
+        // --- 1. RENDERIZAÇÃO E FILTRO ---
+        function renderTable() {
+            const query = searchInput.value.toLowerCase().trim();
+            const filtered = productsList.filter(p => 
+                p.barcode.includes(query) ||
+                p.name.toLowerCase().includes(query) ||
+                p.brand.toLowerCase().includes(query) ||
+                p.category.toLowerCase().includes(query)
+            );
+
+            productTableBody.innerHTML = "";
+
+            if (filtered.length === 0) {
+                emptyState.classList.remove('hidden');
+                return;
+            }
+            emptyState.classList.add('hidden');
+
+            filtered.forEach(p => {
+                const tr = document.createElement('tr');
+                tr.className = "hover:bg-slate-50 transition-all cursor-pointer";
+                tr.addEventListener('click', (e) => {
+                    if (!e.target.closest('.action-btn')) openModal(p.barcode);
+                });
+
+                tr.innerHTML = `
+                    <td class="px-4 py-3.5 font-mono text-xs font-bold text-blue-600">${p.barcode}</td>
+                    <td class="px-4 py-3.5">
+                        <div class="font-bold text-slate-900">${p.name}</div>
+                        <div class="text-xs text-slate-400">${p.brand}</div>
+                    </td>
+                    <td class="px-4 py-3.5">
+                        <span class="bg-slate-100 text-slate-700 text-xs px-2.5 py-0.5 rounded-full font-medium">${p.category}</span>
+                    </td>
+                    <td class="px-4 py-3.5 font-semibold text-slate-700">${p.qty} un</td>
+                    <td class="px-4 py-3.5 text-right whitespace-nowrap">
+                        <div class="inline-flex gap-1.5">
+                            <button onclick="prepareEdit('${p.barcode}')" title="Editar" class="action-btn text-blue-600 hover:text-blue-900 transition-all px-2 py-1.5 border border-blue-200 rounded-lg bg-blue-50 text-xs">
+                                <i class="fa-solid fa-pen"></i>
+                            </button>
+                            <button onclick="deleteProduct('${p.barcode}')" title="Excluir" class="action-btn text-red-600 hover:text-red-900 transition-all px-2 py-1.5 border border-red-200 rounded-lg bg-red-50 text-xs">
+                                <i class="fa-solid fa-trash"></i>
+                            </button>
+                        </div>
+                    </td>
+                `;
+                productTableBody.appendChild(tr);
+            });
+        }
+
+        function renderStats() {
+            statTotalTypes.innerText = productsList.length;
+            const totalQty = productsList.reduce((acc, curr) => acc + curr.qty, 0);
+            statTotalQty.innerText = totalQty;
+
+            const categoriesMap = {};
+            productsList.forEach(p => {
+                categoriesMap[p.category] = (categoriesMap[p.category] || 0) + 1;
+            });
+
+            statCategoriesList.innerHTML = "";
+            const keys = Object.keys(categoriesMap);
+            if (keys.length === 0) {
+                statCategoriesList.innerHTML = `<p class="text-slate-400 italic">Nenhum dado cadastrado</p>`;
+                return;
+            }
+
+            keys.sort((a, b) => categoriesMap[b] - categoriesMap[a]).slice(0, 2).forEach(cat => {
+                const count = categoriesMap[cat];
+                const percentage = Math.round((count / productsList.length) * 100);
+                const bar = document.createElement('div');
+                bar.className = "space-y-0.5";
+                bar.innerHTML = `
+                    <div class="flex justify-between font-semibold">
+                        <span>${cat}</span>
+                        <span>${count} (${percentage}%)</span>
+                    </div>
+                    <div class="w-full bg-slate-100 rounded-full h-1">
+                        <div class="bg-blue-600 h-1 rounded-full" style="width: ${percentage}%"></div>
+                    </div>
+                `;
+                statCategoriesList.appendChild(bar);
+            });
+        }
+
+        searchInput.addEventListener('input', renderTable);
+
+        // --- 2. GERADOR DE CÓDIGO ---
+        btnGenBarcode.addEventListener('click', () => {
+            let barcode = "789"; 
+            for (let i = 0; i < 10; i++) {
+                barcode += Math.floor(Math.random() * 10).toString();
+            }
+            prodBarcodeInput.value = barcode;
+        });
+
+        // --- 3. OPERAÇÃO SALVAR / ATUALIZAR (CRUD) ---
+        productForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+
+            const barcode = prodBarcodeInput.value.trim();
+            const productData = {
+                barcode: barcode,
+                name: prodNameInput.value.trim(),
+                brand: prodBrandInput.value.trim(),
+                category: prodCategorySelect.value,
+                qty: parseInt(prodQtyInput.value)
+            };
+
+            const index = productsList.findIndex(p => p.barcode === barcode);
+
+            if (isEditing) {
+                if (index !== -1) productsList[index] = productData;
+            } else {
+                if (index !== -1) {
+                    alert(`O Código de barras "${barcode}" já está associado a outro produto.`);
+                    return;
+                }
+                productsList.push(productData);
+            }
+
+            saveData();
+            resetForm();
+            updateUI();
+        });
+
+        function prepareEdit(barcode) {
+            const product = productsList.find(p => p.barcode === barcode);
+            if (!product) return;
+
+            isEditing = true;
+            prodBarcodeInput.value = product.barcode;
+            prodBarcodeInput.disabled = true; 
+            prodNameInput.value = product.name;
+            prodBrandInput.value = product.brand;
+            prodCategorySelect.value = product.category;
+            prodQtyInput.value = product.qty;
+
+            formTitle.innerHTML = `<i class="fa-solid fa-arrows-rotate text-amber-500"></i> Editando #${product.barcode}`;
+            btnSave.innerHTML = `<i class="fa-solid fa-arrows-rotate"></i> Atualizar`;
+            btnSave.classList.replace('bg-blue-600', 'bg-amber-500');
+            btnSave.classList.replace('hover:bg-blue-700', 'hover:bg-amber-600');
+            btnCancel.classList.remove('hidden');
+
+            document.getElementById('form-title').scrollIntoView({ behavior: 'smooth' });
+        }
+
+        function resetForm() {
+            isEditing = false;
+            productForm.reset();
+            prodBarcodeInput.disabled = false;
+            formTitle.innerHTML = `<i class="fa-solid fa-plus-circle text-blue-600"></i> Novo Cadastro`;
+            btnSave.innerHTML = `<i class="fa-solid fa-floppy-disk"></i> Salvar Produto`;
+            btnSave.classList.replace('bg-amber-500', 'bg-blue-600');
+            btnSave.classList.replace('hover:bg-amber-600', 'hover:bg-blue-700');
+            btnCancel.classList.add('hidden');
+        }
+
+        btnCancel.addEventListener('click', resetForm);
+
+        function deleteProduct(barcode) {
+            if (confirm("Confirmar a remoção do produto no sistema?")) {
+                productsList = productsList.filter(p => p.barcode !== barcode);
+                saveData();
+                updateUI();
+                if (prodBarcodeInput.value === barcode) resetForm();
+            }
+        }
+
+        function saveData() {
+            localStorage.setItem('estoquemaster_products_v2', JSON.stringify(productsList));
+        }
+
+        // --- 4. WEBCAM SCANNER COM CONTROLE DINÂMICO DE CORES ---
+        btnToggleScan.addEventListener('click', () => {
+            if (isScanning) {
+                stopScanner();
+            } else {
+                startScanner();
+            }
+        });
+
+        function startScanner() {
+            isScanning = true;
+            scannerContainer.classList.remove('hidden');
+            
+            // Força a classe vermelha de busca
+            laserGuide.className = "scanner-laser laser-searching";
+            
+            scanBtnText.innerText = "Desligar Scanner";
+            btnToggleScan.classList.replace('bg-slate-800', 'bg-red-600');
+            btnToggleScan.classList.replace('hover:bg-slate-700', 'hover:bg-red-700');
+
+            Quagga.init({
+                inputStream: {
+                    name: "Live",
+                    type: "LiveStream",
+                    target: document.querySelector('#interactive'),
+                    constraints: {
+                        facingMode: "environment"
+                    },
+                },
+                decoder: {
+                    readers: ["ean_reader", "ean_8_reader", "code_128_reader", "code_39_reader"]
+                }
+            }, function(err) {
+                if (err) {
+                    console.error(err);
+                    alert("Erro ao iniciar a câmera do dispositivo.");
+                    stopScanner();
+                    return;
+                }
+                Quagga.start();
+            });
+
+            Quagga.onDetected(function(data) {
+                if (data.codeResult && data.codeResult.code) {
+                    const code = data.codeResult.code;
+
+                    // 1. Muda dinamicamente para AMARELO (Sinaliza que detectou)
+                    laserGuide.className = "scanner-laser laser-detected";
+
+                    // 2. Aguarda 400ms para que o usuário veja a linha amarela, então desliga a câmera e trata o dado
+                    setTimeout(() => {
+                        stopScanner();
+                        
+                        // Busca no inventário local
+                        const matched = productsList.find(p => p.barcode === code);
+                        if (matched) {
+                            openModal(code);
+                        } else {
+                            alert(`Código Escaneado: ${code}\nProduto não encontrado.`);
+                            prodBarcodeInput.value = code;
+                            document.getElementById('form-title').scrollIntoView({ behavior: 'smooth' });
+                        }
+                    }, 400);
+                }
+            });
+        }
+
+        function stopScanner() {
+            isScanning = false;
+            Quagga.stop();
+            scannerContainer.classList.add('hidden');
+            scanBtnText.innerText = "Iniciar Scanner";
+            btnToggleScan.classList.replace('bg-red-600', 'bg-slate-800');
+            btnToggleScan.classList.replace('hover:bg-red-700', 'hover:bg-slate-700');
+        }
+
+        // --- 5. DETALHES (MODAL) ---
+        function openModal(barcode) {
+            const p = productsList.find(item => item.barcode === barcode);
+            if (!p) return;
+
+            currentOpenBarcode = barcode;
+            modalBarcode.innerText = p.barcode;
+            modalBarcodeFooter.innerText = p.barcode;
+            modalName.innerText = p.name;
+            modalBrand.innerText = p.brand;
+            modalCategory.innerText = p.category;
+            modalQty.innerText = `${p.qty} un`;
+
+            detailsModal.classList.remove('hidden');
+            setTimeout(() => {
+                detailsModal.classList.remove('opacity-0');
+                detailsModal.querySelector('.transform').classList.remove('scale-95');
+            }, 50);
+        }
+
+        function closeModal() {
+            detailsModal.classList.add('opacity-0');
+            detailsModal.querySelector('.transform').classList.add('scale-95');
+            setTimeout(() => {
+                detailsModal.classList.add('hidden');
+            }, 300);
+        }
+
+        detailsModal.addEventListener('click', (e) => {
+            if (e.target === detailsModal) closeModal();
+        });
+
+        // --- 6. EXPORTAÇÃO DOS RELATÓRIOS (PDF) ---
+        btnExportIndividualPdf.addEventListener('click', () => {
+            if (!currentOpenBarcode) return;
+            const p = productsList.find(item => item.barcode === currentOpenBarcode);
+            if (!p) return;
+
+            const element = document.getElementById('pdf-individual-area');
+            const opt = {
+                margin:       15,
+                filename:     `Ficha_Tecnica_${p.name.replace(/\s+/g, '_')}.pdf`,
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2 },
+                jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+            };
+
+            html2pdf().set(opt).from(element).save();
+        });
+
+        document.getElementById('btn-global-pdf').addEventListener('click', () => {
+            if (productsList.length === 0) {
+                alert("O inventário está vazio para exportação de relatório.");
+                return;
+            }
+
+            document.getElementById('pdf-gen-date').innerText = new Date().toLocaleDateString('pt-BR');
+            document.getElementById('pdf-gen-types').innerText = productsList.length;
+            document.getElementById('pdf-gen-qty').innerText = productsList.reduce((acc, curr) => acc + curr.qty, 0);
+
+            const tbody = document.getElementById('pdf-general-table-body');
+            tbody.innerHTML = "";
+
+            productsList.forEach(p => {
+                const tr = document.createElement('tr');
+                tr.className = "text-slate-800 text-[10px]";
+                tr.innerHTML = `
+                    <td class="p-3 border font-mono">${p.barcode}</td>
+                    <td class="p-3 border font-bold">${p.name}</td>
+                    <td class="p-3 border">${p.brand}</td>
+                    <td class="p-3 border">${p.category}</td>
+                    <td class="p-3 border text-right font-bold">${p.qty} un</td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            const element = document.getElementById('pdf-general-template');
+            const opt = {
+                margin:       10,
+                filename:     `Relatorio_Geral_Inventario.pdf`,
+                image:        { type: 'jpeg', quality: 0.98 },
+                html2canvas:  { scale: 2 },
+                jsPDF:        { unit: 'mm', format: 'a4', orientation: 'portrait' }
+            };
+
+            html2pdf().set(opt).from(element).save();
+        });
+    </script>
+</body>
+</html>
